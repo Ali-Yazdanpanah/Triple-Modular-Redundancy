@@ -46,6 +46,8 @@ vvp build/tmr
 
 The test bench uses standard SystemVerilog constructs that also work with other IEEE-compliant simulators.
 
+**Expected output:** the bench keeps a golden reference counter and compares the majority-voted `count_out` against it on every cycle while injecting single-replica upsets (which TMR masks). A clean run ends with a scoreboard summary and `==== ALL CHECKS PASSED ====`; if the counter ever diverges it prints the offending cycle and exits non-zero via `$fatal`, so `make`/CI flows fail correctly. The golden counter wraps in `W` bits, so 255->0 is expected rather than flagged.
+
 ## Synthesis Notes
 
 - RTL uses only synchronous constructs and is synthesizable on common FPGA tools.

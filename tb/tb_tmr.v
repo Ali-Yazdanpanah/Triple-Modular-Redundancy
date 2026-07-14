@@ -79,8 +79,8 @@ module tb_tmr;
 
     // Finish after some time
     #5000;
-    $display("Simulation finished.");
-    $finish;
+    $display("Simulation finished; running final scoreboard verdict.");
+    report_and_finish;
   end
 
   // === Fault Injection Utilities (simulation-only) ===
@@ -153,20 +153,61 @@ module tb_tmr;
     end
   end
 
-  // Simple checks/monitors
-  reg [W-1:0] last_count;
-  initial last_count = 0;
+  // ===========================================================================
+  // Self-checking scoreboard (counter path)
+  // ---------------------------------------------------------------------------
+  // Golden reference counter mirroring tmr_counter's semantics exactly: reset
+  // to 0, increment by 1 every cycle while `run` (=en) is high, wrapping
+  // naturally at 2**W. The majority-voted DUT output count_out must track it on
+  // every cycle: single-replica upsets are masked by the voter and healed by
+  // the write-back, so any divergence is a real failure. Because exp_count
+  // wraps in W bits, 255->0 is expected -- this removes the previous
+  // false-positive "counter jump" warning at wraparound.
+  // ===========================================================================
+  reg  [W-1:0] exp_count;
+  integer      error_count;
+  integer      check_count;
 
-  always @(posedge clk) begin
+  initial begin
+    error_count = 0;
+    check_count = 0;
+  end
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n)
+      exp_count <= {W{1'b0}};
+    else if (run)
+      exp_count <= exp_count + {{(W-1){1'b0}}, 1'b1};
+    // when !run: hold (matches we=0; scrub does not change the value)
+  end
+
+  // Compare on the negedge so all posedge nonblocking updates have settled.
+  always @(negedge clk) begin
     if (rst_n && run) begin
-      if (count_out != (last_count + 1)) begin
-        // This should not happen under single-upset model thanks to TMR + scrub
-        $display("[%0t] WARN: Counter jump detected: last=%0d now=%0d",
-                 $time, last_count, count_out);
+      check_count = check_count + 1;
+      if (count_out !== exp_count) begin
+        error_count = error_count + 1;
+        $display("[%0t] ERROR: counter diverged: count_out=%0d expected=%0d",
+                 $time, count_out, exp_count);
       end
-      last_count <= count_out;
     end
   end
+
+  // Final verdict with non-zero exit on failure (CI-friendly).
+  task report_and_finish;
+    begin
+      $display("==================================================");
+      $display("TMR counter scoreboard: %0d comparisons, %0d error(s)",
+               check_count, error_count);
+      if (error_count == 0) begin
+        $display("==== ALL CHECKS PASSED ====");
+        $finish;
+      end else begin
+        $display("==== %0d CHECK(S) FAILED ====", error_count);
+        $fatal(1);
+      end
+    end
+  endtask
 
   // Read-scrub sweeps to repair memory after random faults
   initial begin
